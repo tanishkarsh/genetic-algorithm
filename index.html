@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Signal Control Optimizer — Genetic Algorithm</title>
+<meta name="description" content="A genetic algorithm that computes optimal traffic-signal green times for a four-way intersection, with a live control-room visualization of the result." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root{
+    --bg:        #0A0E13;
+    --bg-grid:   #0D1219;
+    --panel:     #10161D;
+    --panel-2:   #131B23;
+    --line:      #212B35;
+    --line-soft: #1A222B;
+    --ink:       #E7EDF3;
+    --ink-dim:   #8695A6;
+    --ink-faint: #4E5C6C;
+    --amber:     #FFB020;
+    --amber-dim: #8A6420;
+    --red:       #FF5C5C;
+    --red-dim:   #6E2E2E;
+    --green:     #35D07F;
+    --green-dim: #1F5C42;
+    --cyan:      #55D6E0;
+    --font-display: 'Space Grotesk', sans-serif;
+    --font-body: 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  *,*::before,*::after{ box-sizing:border-box; margin:0; padding:0; }
+
+  @keyframes fadeSlideUp{
+    from{ opacity:0; transform: translateY(12px); }
+    to{ opacity:1; transform: translateY(0); }
+  }
+  @keyframes glowPulse{
+    0%,100%{ filter: drop-shadow(0 0 4px rgba(53,208,127,.55)); }
+    50%{ filter: drop-shadow(0 0 9px rgba(53,208,127,.95)); }
+  }
+  @keyframes ringPulse{
+    0%{ r:6; opacity:.65; stroke-width:2; }
+    100%{ r:20; opacity:0; stroke-width:.5; }
+  }
+  @keyframes popIn{
+    0%{ transform: scale(.4); opacity:0; }
+    60%{ transform: scale(1.12); opacity:1; }
+    100%{ transform: scale(1); opacity:1; }
+  }
+  @keyframes stripesMove{
+    from{ background-position: 0 0; }
+    to{ background-position: 28px 0; }
+  }
+  @keyframes shimmerMove{
+    from{ transform: translateX(-100%); }
+    to{ transform: translateX(280%); }
+  }
+  @keyframes countPulse{
+    0%{ transform: scale(1); }
+    30%{ transform: scale(1.06); }
+    100%{ transform: scale(1); }
+  }
+
+  body{
+    font-family: var(--font-body);
+    background:
+      linear-gradient(var(--bg-grid) 1px, transparent 1px) 0 0/100% 28px,
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px) 0 0/28px 100%,
+      var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    padding: 2.5rem 1rem 4rem;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .container{ max-width: 880px; margin: 0 auto; }
+
+  .container > *{ animation: fadeSlideUp .55s cubic-bezier(.2,.7,.2,1) both; }
+  .container > *:nth-child(1){ animation-delay: .02s; }
+  .container > *:nth-child(2){ animation-delay: .08s; }
+  .container > *:nth-child(3){ animation-delay: .14s; }
+  .container > *:nth-child(4){ animation-delay: .20s; }
+  .container > *:nth-child(5){ animation-delay: .24s; }
+  .container > *:nth-child(6){ animation-delay: 0s; }
+  .container > *:nth-child(7){ animation-delay: .28s; }
+  .container > *:nth-child(8){ animation-delay: .32s; }
+
+  #resultsSection > .panel{ animation: fadeSlideUp .45s cubic-bezier(.2,.7,.2,1) both; }
+  #resultsSection > .panel:nth-child(1){ animation-delay: .04s; }
+  #resultsSection > .panel:nth-child(2){ animation-delay: .16s; }
+
+  /* ── HEADER ───────────────────────────── */
+  .header{ margin-bottom: 2rem; }
+  .eyebrow{
+    display:flex; align-items:center; gap:8px;
+    font-family: var(--font-mono);
+    font-size: 11px; font-weight: 500;
+    color: var(--amber);
+    letter-spacing: 0.14em; text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+  .eyebrow::before{
+    content:''; width:7px; height:7px; border-radius:50%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: blink 2.4s ease-in-out infinite;
+  }
+  @keyframes blink{ 0%,100%{opacity:1} 50%{opacity:.35} }
+
+  .header h1{
+    font-family: var(--font-display);
+    font-size: 30px; font-weight: 700;
+    letter-spacing: -0.01em;
+    margin-bottom: 8px;
+  }
+  .header p{
+    font-size: 14px; color: var(--ink-dim);
+    max-width: 52ch; line-height: 1.55;
+  }
+
+  /* ── PANEL (base card) ───────────────── */
+  .panel{
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 1.5rem;
+    margin-bottom: 1.1rem;
+  }
+  .panel::before, .panel::after,
+  .corner-tl, .corner-br{
+    content:''; position:absolute; width:9px; height:9px;
+    border-color: var(--ink-faint); border-style: solid; border-width:0;
+  }
+  .panel::before{ top:-1px; left:-1px; border-top-width:2px; border-left-width:2px; }
+  .panel::after{ bottom:-1px; right:-1px; border-bottom-width:2px; border-right-width:2px; }
+
+  .panel-head{
+    display:flex; align-items:baseline; justify-content:space-between;
+    margin-bottom: 1.1rem;
+  }
+  .panel-title{
+    font-family: var(--font-mono);
+    font-size: 11px; font-weight: 500;
+    color: var(--ink-dim);
+    text-transform: uppercase; letter-spacing: 0.1em;
+  }
+  .panel-title b{ color: var(--ink); font-weight: 600; }
+  .panel-hint{ font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-faint); }
+
+  /* ── SCENARIO CHIPS ───────────────────── */
+  .scenario-row{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom: 1.3rem; }
+  .chip{
+    font-family: var(--font-mono);
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--ink-dim);
+    font-size: 11.5px;
+    padding: 7px 12px;
+    cursor: pointer;
+    transition: all .15s;
+    letter-spacing: 0.02em;
+  }
+  .chip:hover{ border-color: var(--amber-dim); color: var(--ink); transform: translateY(-1px); }
+  .chip:active{ transform: translateY(0); }
+  .chip.active{
+    border-color: var(--amber);
+    color: var(--amber);
+    background: rgba(255,176,32,0.08);
+  }
+
+  /* ── INTERSECTION DIAGRAM ─────────────── */
+  .diagram-wrap{
+    display:flex; justify-content:center;
+    margin-bottom: 1.4rem;
+  }
+  #intersection{ width: 100%; max-width: 380px; height: auto; }
+  #intersection .q-dot{ transform-box: fill-box; transform-origin: center; animation: popIn .28s cubic-bezier(.3,1.4,.5,1) both; }
+  #intersection .signal-on{ animation: glowPulse 1.1s ease-in-out infinite; }
+  #intersection .signal-ring{ transform-box: fill-box; transform-origin: center; fill:none; stroke:#35D07F; animation: ringPulse .7s ease-out forwards; }
+
+  .status-line{
+    display:flex; align-items:center; justify-content:center; gap:10px;
+    font-family: var(--font-mono); font-size: 12px; color: var(--ink-dim);
+    margin-bottom: 1.3rem; min-height: 16px;
+    letter-spacing: 0.03em;
+  }
+  .status-line .now-lane{ color: var(--green); font-weight: 600; }
+
+  /* ── LANE SLIDERS ─────────────────────── */
+  .lane-grid{ display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .lane-row{
+    display:flex; align-items:center; gap:10px;
+    background: var(--panel-2);
+    border: 1px solid var(--line-soft);
+    border-left: 3px solid var(--lane-color, var(--ink-faint));
+    padding: 10px 12px;
+  }
+  .lane-swatch{ width:8px; height:8px; border-radius:50%; background: var(--lane-color); flex-shrink:0; }
+  .lane-meta{ flex:1; min-width:0; }
+  .lane-meta .lane-label{ font-size: 11.5px; color: var(--ink-dim); margin-bottom: 5px; }
+  .lane-meta input[type=range]{ width:100%; height:3px; accent-color: var(--lane-color, var(--amber)); }
+  .lane-val{
+    font-family: var(--font-mono); font-size: 15px; font-weight: 600;
+    color: var(--ink); min-width: 46px; text-align:right;
+  }
+  .lane-val span{ font-size: 10px; color: var(--ink-faint); font-weight:400; }
+
+  /* ── GA PARAMETERS ─────────────────────── */
+  .params-grid{ display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 12px; }
+  .param-item label{
+    display:block; font-family: var(--font-mono); font-size: 10.5px;
+    color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.08em;
+    margin-bottom: 6px;
+  }
+  .param-item input[type=number]{
+    width:100%; padding: 9px 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    font-family: var(--font-mono); font-size: 14px; font-weight: 500;
+    outline: none; transition: border-color .15s;
+  }
+  .param-item input[type=number]:focus{ border-color: var(--amber); }
+
+  /* ── RUN CONTROL ───────────────────────── */
+  .run-btn{
+    position: relative;
+    width:100%; padding: 15px;
+    background: var(--amber); color: #14100a;
+    border: none; font-family: var(--font-display);
+    font-size: 14px; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor:pointer; margin-bottom: .9rem;
+    overflow: hidden;
+    transition: background .15s, transform .05s, box-shadow .2s;
+  }
+  .run-btn:hover{ background:#ffc250; box-shadow: 0 0 0 1px rgba(255,176,32,.35), 0 6px 18px rgba(255,176,32,.15); }
+  .run-btn:active{ transform: scale(0.995); }
+  .run-btn:disabled{ background: var(--line); color: var(--ink-faint); cursor:not-allowed; box-shadow:none; }
+  .run-btn.is-running{
+    background-image: repeating-linear-gradient(-45deg, rgba(0,0,0,.08) 0 10px, transparent 10px 20px);
+    background-color: var(--line);
+    color: var(--ink-dim);
+    animation: stripesMove .9s linear infinite;
+  }
+
+  .progress-wrap{
+    position: relative;
+    height: 4px; background: var(--line-soft);
+    margin-bottom: 1.6rem; overflow:hidden;
+  }
+  .progress-bar{ position:relative; height:4px; background: var(--amber); width:0%; transition: width .1s linear; }
+  .progress-bar::after{
+    content:''; position:absolute; top:0; bottom:0; left:0; width:40%;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+    animation: shimmerMove 1.1s ease-in-out infinite;
+  }
+
+  /* ── METRICS ───────────────────────────── */
+  .metrics-row{ display:grid; grid-template-columns: repeat(3,1fr); gap:10px; margin-bottom: 1.1rem; }
+  .metric{
+    background: var(--panel-2); border: 1px solid var(--line-soft);
+    padding: 13px 14px;
+  }
+  .metric-label{ font-family: var(--font-mono); font-size: 10px; color: var(--ink-faint); text-transform:uppercase; letter-spacing:.08em; margin-bottom:6px; }
+  .metric-val{ font-family: var(--font-mono); font-size: 20px; font-weight:600; color: var(--ink); display:inline-block; }
+  .metric-val.pos{ color: var(--green); }
+  .metric-val small{ font-size: 11px; color: var(--ink-faint); font-weight: 400; }
+  .metric-val.is-counting{ animation: countPulse .3s ease; }
+
+  /* ── SIGNAL TIMING RESULTS ─────────────── */
+  .timing-list{ display:flex; flex-direction:column; gap:8px; margin-bottom: 1.2rem; }
+  .timing-row{ display:flex; align-items:center; gap:12px; animation: fadeSlideUp .4s ease both; }
+  .timing-row:nth-child(1){ animation-delay: .05s; }
+  .timing-row:nth-child(2){ animation-delay: .11s; }
+  .timing-row:nth-child(3){ animation-delay: .17s; }
+  .timing-row:nth-child(4){ animation-delay: .23s; }
+  .timing-row .t-lane{
+    font-family: var(--font-mono); font-size:11px; color: var(--ink-dim);
+    width: 58px; flex-shrink:0; display:flex; align-items:center; gap:6px;
+  }
+  .timing-row .t-swatch{ width:7px; height:7px; border-radius:50%; background: var(--lane-color); }
+  .timing-row .t-bar-wrap{ flex:1; height: 20px; background: var(--panel-2); border:1px solid var(--line-soft); position:relative; }
+  .timing-row .t-bar{ height:100%; background: var(--lane-color); opacity:.55; transition: width .6s ease; }
+  .timing-row .t-val{ font-family: var(--font-mono); font-size:12.5px; font-weight:600; width:52px; text-align:right; flex-shrink:0; }
+
+  .replay-btn{
+    font-family: var(--font-mono); font-size: 11.5px;
+    background: transparent; border: 1px solid var(--line);
+    color: var(--ink-dim); padding: 9px 14px; cursor:pointer;
+    letter-spacing: .04em; transition: all .15s; margin-bottom: 1.2rem;
+  }
+  .replay-btn:hover{ border-color: var(--cyan); color: var(--cyan); }
+  .replay-btn:disabled{ opacity:.4; cursor:not-allowed; }
+
+  /* ── SUMMARY TABLE ─────────────────────── */
+  .summary-table{ width:100%; border-collapse:collapse; font-family: var(--font-mono); font-size: 12px; margin-bottom: 0.2rem; }
+  .summary-table th{
+    text-align:left; padding: 8px 10px; color: var(--ink-faint);
+    font-weight:500; font-size:10px; text-transform:uppercase; letter-spacing:.06em;
+    border-bottom: 1px solid var(--line);
+  }
+  .summary-table td{ padding: 9px 10px; border-bottom: 1px solid var(--line-soft); color: var(--ink-dim); }
+  .summary-table tr:last-child td{ border-bottom:none; color: var(--ink); font-weight:600; }
+  .summary-table tr:hover td{ background: rgba(255,255,255,0.02); }
+
+  /* ── CHART ─────────────────────────────── */
+  .chart-wrap{ position:relative; width:100%; height:210px; }
+
+  /* ── LOG ───────────────────────────────── */
+  .log{
+    font-family: var(--font-mono); font-size: 11.5px; line-height:1.7;
+    color: var(--green);
+    background: #060907;
+    border: 1px solid var(--line-soft);
+    padding: 12px 14px; height: 108px; overflow-y:auto; white-space:pre-wrap;
+  }
+  .log::before{ content:''; }
+
+  footer{
+    text-align:center; margin-top: 1.6rem;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-faint);
+    letter-spacing: .04em;
+  }
+
+  @media (max-width: 520px){
+    .lane-grid{ grid-template-columns: 1fr; }
+    .metrics-row{ grid-template-columns: 1fr; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    *, *::before, *::after{
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <div class="eyebrow">Live · Genetic Algorithm</div>
+    <h1>Signal Control Optimizer</h1>
+    <p>Evolves green-light durations for a four-way intersection under real-time traffic load, using elitism, crossover and mutation over successive generations.</p>
+  </div>
+
+  <!-- INTERSECTION + INPUT -->
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">Approach <b>·</b> Intersection View</div>
+      <div class="panel-hint" id="cycleHint">CYCLE 120s</div>
+    </div>
+
+    <div class="scenario-row" id="scenarios"></div>
+
+    <div class="diagram-wrap">
+      <svg id="intersection" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <div class="status-line" id="statusLine">Standby — adjust density or run the optimizer</div>
+
+    <div class="lane-grid" id="laneControls"></div>
+  </div>
+
+  <!-- GA PARAMS -->
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">Solver <b>·</b> GA Parameters</div>
+    </div>
+    <div class="params-grid">
+      <div class="param-item">
+        <label>Population</label>
+        <input type="number" id="popSize" value="50" min="10" max="200" />
+      </div>
+      <div class="param-item">
+        <label>Generations</label>
+        <input type="number" id="generations" value="100" min="10" max="500" />
+      </div>
+      <div class="param-item">
+        <label>Mutation rate</label>
+        <input type="number" id="mutRate" value="0.2" min="0" max="1" step="0.05" />
+      </div>
+      <div class="param-item">
+        <label>Cycle time (s)</label>
+        <input type="number" id="totalTime" value="120" min="60" max="300" />
+      </div>
+    </div>
+  </div>
+
+  <button class="run-btn" id="runBtn">Run Optimizer</button>
+  <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+
+  <!-- RESULTS -->
+  <div id="resultsSection" style="display:none">
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Result <b>·</b> Optimized Timing</div>
+      </div>
+
+      <div class="metrics-row">
+        <div class="metric">
+          <div class="metric-label">Best fitness</div>
+          <div class="metric-val" id="fitnessVal">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Vs. equal-split baseline</div>
+          <div class="metric-val pos" id="improvementVal">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Generations run</div>
+          <div class="metric-val" id="genVal">—</div>
+        </div>
+      </div>
+
+      <div class="timing-list" id="timingList"></div>
+      <button class="replay-btn" id="replayBtn">▸ Replay signal cycle on diagram</button>
+
+      <table class="summary-table" id="summaryTable"></table>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Trace <b>·</b> Fitness Convergence</div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="gaChart" role="img" aria-label="Line chart showing best fitness value improving over GA generations"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOG -->
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">Console <b>·</b> Execution Log</div>
+    </div>
+    <div class="log" id="log">$ ready — select a scenario or adjust density, then run the optimizer</div>
+  </div>
+
+  <footer>elitism + single-point crossover + mutation · runs entirely in-browser</footer>
+
+</div>
+
+<script>
+  // ══════════════════════════════════════════════════════════════
+  // CONFIG
+  // ══════════════════════════════════════════════════════════════
+  const NUM_LANES = 4;
+  const LANE_NAMES = ['North', 'East', 'South', 'West'];
+  const LANE_COLORS = ['#FFB020', '#55D6E0', '#FF5C5C', '#35D07F'];
+
+  const SCENARIOS = [
+    { name: "Normal",       density: [30,50,40,20] },
+    { name: "North heavy",  density: [60,20,30,10] },
+    { name: "Balanced",     density: [25,25,25,25] },
+    { name: "East heavy",   density: [10,70,20,20] },
+    { name: "South heavy",  density: [15,30,60,15] },
+  ];
+
+  let density = [30, 50, 40, 20];
+  let gaChart = null;
+  let lastBest = null;
+  let lastTotalTime = 120;
+  let playToken = 0; // invalidates stale playback loops
+
+  // ══════════════════════════════════════════════════════════════
+  // GA CORE  (unchanged logic from the original implementation)
+  // ══════════════════════════════════════════════════════════════
+  function fitness(times) {
+    let w = 0;
+    for (let i = 0; i < NUM_LANES; i++) w += density[i] / times[i];
+    return 1.0 / w;
+  }
+  function rawWeighted(times){
+    let w = 0;
+    for (let i = 0; i < NUM_LANES; i++) w += density[i] / times[i];
+    return w;
+  }
+  function normalize(times, TOTAL_TIME) {
+    let sum = times.reduce((a, b) => a + b, 0);
+    let iter = 0;
+    while (sum !== TOTAL_TIME && iter++ < 2000) {
+      for (let i = 0; i < NUM_LANES && sum !== TOTAL_TIME; i++) {
+        if (sum > TOTAL_TIME && times[i] > 10)          { times[i]--; sum--; }
+        else if (sum < TOTAL_TIME && times[i] < TOTAL_TIME - (NUM_LANES - 1) * 10) { times[i]++; sum++; }
+      }
+    }
+    return times;
+  }
+  function randomSignal(TOTAL_TIME) {
+    let times = new Array(NUM_LANES);
+    let remaining = TOTAL_TIME;
+    for (let i = 0; i < NUM_LANES - 1; i++) {
+      const maxV = Math.max(10, remaining - (NUM_LANES - i - 1) * 10);
+      times[i] = 10 + Math.floor(Math.random() * (maxV - 10 + 1));
+      remaining -= times[i];
+    }
+    times[NUM_LANES - 1] = Math.max(10, remaining);
+    return normalize(times, TOTAL_TIME);
+  }
+  function crossover(p1, p2, TOTAL_TIME) {
+    let child = p1.map((v, i) => i % 2 === 0 ? v : p2[i]);
+    return normalize(child, TOTAL_TIME);
+  }
+  function mutate(sig, MUTATION_RATE, TOTAL_TIME) {
+    if (Math.random() < MUTATION_RATE) {
+      let i = Math.floor(Math.random() * NUM_LANES);
+      let change = Math.floor(Math.random() * 5) - 2;
+      sig[i] = Math.max(10, Math.min(50, sig[i] + change));
+      normalize(sig, TOTAL_TIME);
+    }
+  }
+  function equalSplit(TOTAL_TIME){
+    const base = Math.floor(TOTAL_TIME / NUM_LANES);
+    const rem = TOTAL_TIME - base * NUM_LANES;
+    return Array.from({length:NUM_LANES}, (_,i)=> base + (i < rem ? 1 : 0));
+  }
+
+  function getParams() {
+    return {
+      POP_SIZE:      Math.max(10, +document.getElementById('popSize').value    || 50),
+      GENERATIONS:   Math.max(10, +document.getElementById('generations').value || 100),
+      MUTATION_RATE: Math.min(1, Math.max(0, +document.getElementById('mutRate').value || 0.2)),
+      TOTAL_TIME:    Math.max(60, +document.getElementById('totalTime').value  || 120),
+    };
+  }
+
+  function logMsg(m) {
+    const el = document.getElementById('log');
+    el.textContent += '\n' + m;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  async function runGA() {
+    playToken++; // stop any in-progress replay
+    const { POP_SIZE, GENERATIONS, MUTATION_RATE, TOTAL_TIME } = getParams();
+    lastTotalTime = TOTAL_TIME;
+    const btn = document.getElementById('runBtn');
+    btn.disabled = true;
+    btn.classList.add('is-running');
+    btn.textContent = 'Running…';
+    document.getElementById('resultsSection').style.display = 'none';
+    document.getElementById('log').textContent = `$ run — pop=${POP_SIZE} gen=${GENERATIONS} mut=${MUTATION_RATE} cycle=${TOTAL_TIME}s`;
+    document.getElementById('progressBar').style.width = '0%';
+    document.getElementById('cycleHint').textContent = `CYCLE ${TOTAL_TIME}s`;
+    setStatus('Evolving population…', null);
+
+    let population = Array.from({ length: POP_SIZE }, () => randomSignal(TOTAL_TIME));
+    let globalBest = null;
+    let globalBestFit = -Infinity;
+    const fitHistory = [];
+
+    for (let gen = 0; gen < GENERATIONS; gen++) {
+      let scored = population.map(ind => ({ fit: fitness(ind), ind }));
+      scored.sort((a, b) => b.fit - a.fit);
+
+      if (scored[0].fit > globalBestFit) {
+        globalBestFit = scored[0].fit;
+        globalBest = [...scored[0].ind];
+      }
+      fitHistory.push(+globalBestFit.toFixed(7));
+
+      let newPop = [scored[0].ind];
+      for (let i = 0; i < POP_SIZE / 2; i++) newPop.push([...scored[i].ind]);
+      while (newPop.length < POP_SIZE) {
+        let p1 = Math.floor(Math.random() * (POP_SIZE / 2));
+        let p2 = Math.floor(Math.random() * (POP_SIZE / 2));
+        let child = crossover(scored[p1].ind, scored[p2].ind, TOTAL_TIME);
+        mutate(child, MUTATION_RATE, TOTAL_TIME);
+        newPop.push(child);
+      }
+      population = newPop;
+
+      document.getElementById('progressBar').style.width = ((gen + 1) / GENERATIONS * 100).toFixed(1) + '%';
+
+      if (gen % 20 === 0 || gen === GENERATIONS - 1) {
+        logMsg(`gen ${String(gen).padStart(3, ' ')}  fitness=${globalBestFit.toFixed(6)}`);
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+
+    logMsg(`\n✓ done — best fitness = ${globalBestFit.toFixed(6)}`);
+    logMsg(globalBest.map((t, i) => `${LANE_NAMES[i]}=${t}s`).join('  '));
+    lastBest = globalBest;
+    showResults(globalBest, globalBestFit, fitHistory, TOTAL_TIME, GENERATIONS);
+
+    btn.disabled = false;
+    btn.classList.remove('is-running');
+    btn.textContent = 'Run Optimizer';
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // COUNT-UP HELPER
+  // ══════════════════════════════════════════════════════════════
+  function animateValue(el, from, to, decimals, duration, format){
+    const start = performance.now();
+    el.classList.add('is-counting');
+    function tick(now){
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3); // ease-out cubic
+      const val = from + (to - from) * eased;
+      el.innerHTML = format(val);
+      if (p < 1) requestAnimationFrame(tick);
+      else { el.innerHTML = format(to); setTimeout(()=>el.classList.remove('is-counting'), 300); }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // RESULTS DISPLAY
+  // ══════════════════════════════════════════════════════════════
+  function showResults(best, bestFit, history, TOTAL_TIME, GENERATIONS) {
+    document.getElementById('resultsSection').style.display = 'block';
+    document.getElementById('genVal').textContent = GENERATIONS;
+
+    const fitEl = document.getElementById('fitnessVal');
+    animateValue(fitEl, 0, bestFit, 6, 700, v => v.toFixed(6));
+
+    const baseline = equalSplit(TOTAL_TIME);
+    const baseW = rawWeighted(baseline);
+    const bestW = rawWeighted(best);
+    const improvement = ((baseW - bestW) / baseW) * 100;
+    const impEl = document.getElementById('improvementVal');
+    const sign = improvement >= 0 ? '−' : '+';
+    animateValue(impEl, 0, Math.abs(improvement), 1, 700, v => `${sign}${v.toFixed(1)}<small>% wait</small>`);
+
+    // Timing bars
+    const list = document.getElementById('timingList');
+    list.innerHTML = '';
+    const maxT = Math.max(...best);
+    best.forEach((t, i) => {
+      list.innerHTML += `
+        <div class="timing-row">
+          <div class="t-lane"><span class="t-swatch" style="background:${LANE_COLORS[i]}"></span>${LANE_NAMES[i]}</div>
+          <div class="t-bar-wrap"><div class="t-bar" style="width:${Math.round(t/maxT*100)}%;background:${LANE_COLORS[i]}"></div></div>
+          <div class="t-val">${t}s</div>
+        </div>`;
+    });
+
+    // Summary table
+    const tbl = document.getElementById('summaryTable');
+    tbl.innerHTML = `
+      <thead><tr>
+        <th>Lane</th><th>Density</th><th>Green time</th><th>% of cycle</th><th>Density / time</th>
+      </tr></thead>
+      <tbody>
+        ${best.map((t, i) => `<tr>
+          <td>${LANE_NAMES[i]}</td>
+          <td>${density[i]}</td>
+          <td>${t}s</td>
+          <td>${(t / TOTAL_TIME * 100).toFixed(1)}%</td>
+          <td>${(density[i] / t).toFixed(2)}</td>
+        </tr>`).join('')}
+        <tr>
+          <td>Total</td>
+          <td>${density.reduce((a,b)=>a+b,0)}</td>
+          <td>${best.reduce((a,b)=>a+b,0)}s</td>
+          <td>100%</td>
+          <td>—</td>
+        </tr>
+      </tbody>`;
+
+    // Chart
+    if (gaChart) gaChart.destroy();
+    const ctx = document.getElementById('gaChart');
+    gaChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: Array.from({ length: history.length }, (_, i) => i + 1),
+        datasets: [{
+          label: 'Best Fitness',
+          data: history,
+          borderColor: '#FFB020',
+          backgroundColor: 'rgba(255,176,32,0.08)',
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: true,
+          tension: 0.25
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#10161D',
+            borderColor: '#212B35',
+            borderWidth: 1,
+            titleColor: '#E7EDF3',
+            bodyColor: '#8695A6',
+            titleFont: { family: 'JetBrains Mono', size: 11 },
+            bodyFont: { family: 'JetBrains Mono', size: 11 },
+            callbacks: { label: c => `fitness: ${c.parsed.y.toFixed(6)}` }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: 'Generation', color: '#4E5C6C', font: { family:'JetBrains Mono', size: 10 } },
+            ticks: { maxTicksLimit: 8, color: '#4E5C6C', font: { family:'JetBrains Mono', size: 10 } },
+            grid: { color: '#1A222B' }
+          },
+          y: {
+            title: { display: true, text: 'Fitness', color: '#4E5C6C', font: { family:'JetBrains Mono', size: 10 } },
+            ticks: { color: '#4E5C6C', font: { family:'JetBrains Mono', size: 10 } },
+            grid: { color: '#1A222B' }
+          }
+        }
+      }
+    });
+
+    document.getElementById('resultsSection').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // INTERSECTION DIAGRAM  (signature visualization)
+  // ══════════════════════════════════════════════════════════════
+  // Approach geometry: North(0), East(1), South(2), West(3)
+  const APPROACH = [
+    { axis:'v', dir:-1, lineX:200, stopY:150, lightX:214, lightY:150 }, // North: dots move down toward y=150
+    { axis:'h', dir: 1, lineY:200, stopX:250, lightX:250, lightY:186 }, // East:  dots move left toward x=250
+    { axis:'v', dir: 1, lineX:200, stopY:250, lightX:186, lightY:250 }, // South: dots move up toward y=250
+    { axis:'h', dir:-1, lineY:200, stopX:150, lightX:150, lightY:214 }, // West:  dots move right toward x=150
+  ];
+
+  function svgEl(tag, attrs){
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  function renderIntersection(activeLane){
+    const svg = document.getElementById('intersection');
+    svg.innerHTML = '';
+
+    // roads
+    svg.appendChild(svgEl('rect', { x:0, y:150, width:400, height:100, fill:'#161D25' }));
+    svg.appendChild(svgEl('rect', { x:150, y:0, width:100, height:400, fill:'#161D25' }));
+    svg.appendChild(svgEl('rect', { x:150, y:150, width:100, height:100, fill:'#1B232C' }));
+
+    // lane dividers (dashed)
+    [ [200,0,200,150], [200,250,200,400], [0,200,150,200], [250,200,400,200] ].forEach(([x1,y1,x2,y2])=>{
+      svg.appendChild(svgEl('line', { x1,y1,x2,y2, stroke:'#33404D', 'stroke-width':1.5, 'stroke-dasharray':'6 6' }));
+    });
+
+    // stop lines
+    svg.appendChild(svgEl('line', { x1:150, y1:150, x2:200, y2:150, stroke:'#4E5C6C', 'stroke-width':2 }));
+    svg.appendChild(svgEl('line', { x1:250, y1:150, x2:250, y2:200, stroke:'#4E5C6C', 'stroke-width':2 }));
+    svg.appendChild(svgEl('line', { x1:200, y1:250, x2:250, y2:250, stroke:'#4E5C6C', 'stroke-width':2 }));
+    svg.appendChild(svgEl('line', { x1:150, y1:200, x2:150, y2:250, stroke:'#4E5C6C', 'stroke-width':2 }));
+
+    // queued vehicles
+    for (let i=0;i<NUM_LANES;i++){
+      const n = Math.max(1, Math.min(11, Math.round(density[i]/8)));
+      const g = svgEl('g', {});
+      for (let k=0;k<n;k++){
+        let cx, cy;
+        if (i===0){ cx=214; cy=140 - k*15; }       // North
+        else if (i===1){ cx=260 + k*15; cy=214; }  // East
+        else if (i===2){ cx=186; cy=260 + k*15; }  // South
+        else { cx=140 - k*15; cy=186; }            // West
+        const dot = svgEl('rect', {
+          x: cx-5, y: cy-5, width:10, height:10, rx:2,
+          fill: LANE_COLORS[i], opacity: 0.85 - Math.min(k*0.04, 0.4),
+          class: 'q-dot'
+        });
+        dot.style.animationDelay = (k*18) + 'ms';
+        g.appendChild(dot);
+      }
+      svg.appendChild(g);
+    }
+
+    // signal lights
+    APPROACH.forEach((a,i)=>{
+      const on = activeLane === i;
+      svg.appendChild(svgEl('rect', { x:a.lightX-9, y:a.lightY-9, width:18, height:18, fill:'#0A0E13', stroke:'#2A3541', 'stroke-width':1 }));
+      if (on){
+        svg.appendChild(svgEl('circle', { cx:a.lightX, cy:a.lightY, r:6, class:'signal-ring' }));
+      }
+      svg.appendChild(svgEl('circle', {
+        cx:a.lightX, cy:a.lightY, r:5.5,
+        fill: on ? '#35D07F' : '#FF5C5C',
+        class: on ? 'signal-on' : '',
+        style: on ? '' : 'filter:drop-shadow(0 0 4px rgba(255,92,92,.5))'
+      }));
+    });
+
+    // center label
+    const label = svgEl('text', { x:200, y:204, 'text-anchor':'middle', fill:'#2A3541', 'font-family':'JetBrains Mono', 'font-size':10 });
+    label.textContent = 'INT-01';
+    svg.appendChild(label);
+  }
+
+  function setStatus(text, laneIdx){
+    const el = document.getElementById('statusLine');
+    if (laneIdx === null || laneIdx === undefined){
+      el.innerHTML = text;
+    } else {
+      el.innerHTML = `<span class="now-lane">● ${LANE_NAMES[laneIdx]} green</span> — ${text}`;
+    }
+  }
+
+  async function playSignalCycle(best, TOTAL_TIME){
+    const myToken = ++playToken;
+    const replayBtn = document.getElementById('replayBtn');
+    replayBtn.disabled = true;
+    const SCALE = Math.max(250, Math.min(900, 3600 / TOTAL_TIME)); // ms per second of green, clamped
+    for (let i=0;i<NUM_LANES;i++){
+      if (myToken !== playToken) return;
+      renderIntersection(i);
+      setStatus(`${best[i]}s allocated`, i);
+      await new Promise(r=>setTimeout(r, Math.min(2600, best[i]*SCALE/10)));
+    }
+    if (myToken !== playToken) return;
+    renderIntersection(null);
+    setStatus('Cycle complete — replay or run again', null);
+    replayBtn.disabled = false;
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // UI BUILD
+  // ══════════════════════════════════════════════════════════════
+  function buildScenarios() {
+    const wrap = document.getElementById('scenarios');
+    wrap.innerHTML = '';
+    SCENARIOS.forEach((s, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'chip' + (idx === 0 ? ' active' : '');
+      btn.textContent = s.name;
+      btn.onclick = () => {
+        document.querySelectorAll('.chip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        density = [...s.density];
+        buildLaneControls();
+        renderIntersection(null);
+      };
+      wrap.appendChild(btn);
+    });
+  }
+
+  function buildLaneControls() {
+    const wrap = document.getElementById('laneControls');
+    wrap.innerHTML = '';
+    for (let i = 0; i < NUM_LANES; i++) {
+      const div = document.createElement('div');
+      div.className = 'lane-row';
+      div.style.setProperty('--lane-color', LANE_COLORS[i]);
+      div.innerHTML = `
+        <span class="lane-swatch"></span>
+        <div class="lane-meta">
+          <div class="lane-label">${LANE_NAMES[i]}</div>
+          <input type="range" min="5" max="100" step="1" value="${density[i]}" id="dr${i}">
+        </div>
+        <div class="lane-val" id="dv${i}">${density[i]}<span> veh</span></div>`;
+      wrap.appendChild(div);
+      div.querySelector('input').addEventListener('input', function() {
+        density[i] = +this.value;
+        document.getElementById('dv' + i).innerHTML = this.value + '<span> veh</span>';
+        document.querySelectorAll('.chip').forEach(b => b.classList.remove('active'));
+        renderIntersection(null);
+      });
+    }
+  }
+
+  document.getElementById('runBtn').addEventListener('click', runGA);
+  document.getElementById('replayBtn').addEventListener('click', () => {
+    if (lastBest) playSignalCycle(lastBest, lastTotalTime);
+  });
+
+  // ── Init ──
+  buildScenarios();
+  buildLaneControls();
+  renderIntersection(null);
+</script>
+</body>
+</html>
